@@ -1,68 +1,129 @@
-name: Build IPA with Fake Signing
+
+name: LocalDevVPN - Dual Manual Build
 
 on:
-    push:
-        branches: [main]
-    pull_request:
-        branches: [main]
-    workflow_dispatch:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: localdevvpn-dual-build
+  cancel-in-progress: false
 
 jobs:
-    build:
-        runs-on: xcode-27
+  build-macos-26:
+    name: Build on macOS 26
+    runs-on: macos-26
 
-        steps:
-            - name: Checkout repository
-              uses: actions/checkout@v7
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
 
-            - name: Install ldid
-              run: brew install ldid
+      - name: Select Xcode
+        run: |
+          xcode-select -p
+          xcodebuild -version
 
-            - name: Select Latest Xcode
-              run: sudo xcode-select -switch /Applications/Xcode.app
+      - name: Install ldid
+        run: brew install ldid
 
-            - name: Build Xcode Archive
-              run: |
-                  xcodebuild archive \
-                    -project LocalDevVPN.xcodeproj \
-                    -scheme LocalDevVPN \
-                    -destination 'generic/platform=iOS' \
-                    -archivePath build/LocalDevVPN.xcarchive \
-                    CODE_SIGN_IDENTITY="" \
-                    CODE_SIGNING_REQUIRED=NO \
-                    CODE_SIGNING_ALLOWED=NO
+      - name: Build IPA
+        run: |
+          set -euo pipefail
 
-            - name: Create Payload directory
-              run: mkdir -p Payload
+          xcodebuild archive \
+            -project LocalDevVPN.xcodeproj \
+            -scheme LocalDevVPN \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/LocalDevVPN.xcarchive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
 
-            - name: Copy App to Payload
-              run: cp -R build/LocalDevVPN.xcarchive/Products/Applications/LocalDevVPN.app Payload/LocalDevVPN.app
+          mkdir -p Payload
 
-            - name: Find and Sign App Extension
-              run: |
-                  APPEX_PATH=$(find Payload/LocalDevVPN.app/PlugIns -name "*.appex" | head -n 1)
-                  if [ -z "$APPEX_PATH" ]; then
-                    echo "Error: App Extension (.appex) not found in PlugIns directory."
-                    exit 1
-                  fi
-                  echo "Found App Extension at: $APPEX_PATH"
-                  # Use the specific entitlements for the extension
-                  ldid -S"${GITHUB_WORKSPACE}/TunnelProv/TunnelProv.entitlements" "$APPEX_PATH/$(basename "$APPEX_PATH" .appex)"
-                  echo "Signed App Extension."
+          cp -R \
+            build/LocalDevVPN.xcarchive/Products/Applications/LocalDevVPN.app \
+            Payload/LocalDevVPN.app
 
-            - name: Sign Main App Bundle
-              run: |
-                  APP_BINARY_PATH="Payload/LocalDevVPN.app/LocalDevVPN"
-                  # Use the specific entitlements for the main app
-                  ldid -S"${GITHUB_WORKSPACE}/LocalDevVPN/LocalDevVPN.entitlements" "$APP_BINARY_PATH"
-                  echo "Signed Main App Bundle."
+          APPEX_PATH=$(find Payload/LocalDevVPN.app/PlugIns \
+            -name "*.appex" -type d | head -n 1)
 
-            - name: Create IPA
-              run: |
-                  zip -r ./LocalDevVPN-fakesigned.ipa Payload
+          if [ -z "$APPEX_PATH" ]; then
+            echo "App Extension bulunamadı!"
+            exit 1
+          fi
 
-            - name: Upload IPA Artifact
-              uses: actions/upload-artifact@v7
-              with:
-                  name: LocalDevVPN-IPA.ipa
-                  path: LocalDevVPN-fakesigned.ipa
+          ldid -S"${GITHUB_WORKSPACE}/TunnelProv/TunnelProv.entitlements" \
+            "$APPEX_PATH/$(basename "$APPEX_PATH" .appex)"
+
+          ldid -S"${GITHUB_WORKSPACE}/LocalDevVPN/LocalDevVPN.entitlements" \
+            "Payload/LocalDevVPN.app/LocalDevVPN"
+
+          ditto -c -k --sequesterRsrc --keepParent Payload LocalDevVPN-macOS26.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: LocalDevVPN-macOS26
+          path: LocalDevVPN-macOS26.ipa
+          if-no-files-found: error
+
+  build-macos-27:
+    name: Build on macOS 27
+    runs-on: macos-27
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          xcode-select -p
+          xcodebuild -version
+
+      - name: Install ldid
+        run: brew install ldid
+
+      - name: Build IPA
+        run: |
+          set -euo pipefail
+
+          xcodebuild archive \
+            -project LocalDevVPN.xcodeproj \
+            -scheme LocalDevVPN \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/LocalDevVPN.xcarchive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+          mkdir -p Payload
+
+          cp -R \
+            build/LocalDevVPN.xcarchive/Products/Applications/LocalDevVPN.app \
+            Payload/LocalDevVPN.app
+
+          APPEX_PATH=$(find Payload/LocalDevVPN.app/PlugIns \
+            -name "*.appex" -type d | head -n 1)
+
+          if [ -z "$APPEX_PATH" ]; then
+            echo "App Extension bulunamadı!"
+            exit 1
+          fi
+
+          ldid -S"${GITHUB_WORKSPACE}/TunnelProv/TunnelProv.entitlements" \
+            "$APPEX_PATH/$(basename "$APPEX_PATH" .appex)"
+
+          ldid -S"${GITHUB_WORKSPACE}/LocalDevVPN/LocalDevVPN.entitlements" \
+            "Payload/LocalDevVPN.app/LocalDevVPN"
+
+          ditto -c -k --sequesterRsrc --keepParent Payload LocalDevVPN-macOS27.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: LocalDevVPN-macOS27
+          path: LocalDevVPN-macOS27.ipa
+          if-no-files-found: error
